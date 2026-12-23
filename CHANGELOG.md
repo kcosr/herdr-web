@@ -11,6 +11,7 @@
 ### Fixed
 
 - Keep the home screen app below the iOS status bar while respecting larger top padding settings.
+  [PR #98](https://github.com/kcosr/herdr-web/pull/98).
 
 ### Removed
 

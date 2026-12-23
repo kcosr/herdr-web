@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- Keep the home screen app below the iOS status bar while respecting larger top padding settings.
+
 ### Removed
 
 ## [0.6.2] - 2026-10-07

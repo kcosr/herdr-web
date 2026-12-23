@@ -67,7 +67,7 @@
   --sidebar-w: 320px;
   --notes-w: 560px;
   --notes-list-w: 240px;
-  --content-inset-top: 0px;
+  --configured-inset-top: 0px;
   --content-inset-bottom: 0px;
   --mobile-controls-scale: 1;
 
@@ -133,6 +133,7 @@ button {
 /* ----------------------------------------------------------------- shell */
 
 .app {
+  --content-inset-top: var(--configured-inset-top);
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr) 0;
   width: 100%;
@@ -141,6 +142,12 @@ button {
   overflow: hidden;
   background: var(--app-bg);
   transition: grid-template-columns 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@media (display-mode: standalone) {
+  .app {
+    --content-inset-top: max(var(--configured-inset-top), env(safe-area-inset-top, 0px));
+  }
 }
 
 .app[data-resizing-sidebar="true"],

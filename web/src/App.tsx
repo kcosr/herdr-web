@@ -3783,7 +3783,7 @@ function AppContent({ commandDrafts }: { commandDrafts: ReturnType<typeof create
     "--sidebar-w": `${sidebarWidth}px`,
     "--notes-w": `${notesPanelWidth}px`,
     "--notes-list-w": `${notesListPaneWidth}px`,
-    "--content-inset-top": `${contentInsetTopPx}px`,
+    "--configured-inset-top": `${contentInsetTopPx}px`,
     "--content-inset-bottom": `${contentInsetBottomPx}px`,
     "--mobile-controls-scale": String(mobileControlsScalePercent / 100),
   } as CSSProperties &
@@ -3791,7 +3791,7 @@ function AppContent({ commandDrafts }: { commandDrafts: ReturnType<typeof create
       | "--sidebar-w"
       | "--notes-w"
       | "--notes-list-w"
-      | "--content-inset-top"
+      | "--configured-inset-top"
       | "--content-inset-bottom"
       | "--mobile-controls-scale",
       string

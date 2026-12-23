@@ -1,5 +1,5 @@
 import { useTerminalFocusRequest } from "./useTerminalFocusRequest";
-import { useCommandDraft } from "./commandDrafts";
+import { CommandDraftContext, useCommandDraft } from "./commandDrafts";
 import {
   Copy,
   ExternalLink,
@@ -12,7 +12,7 @@ import {
   TextCursorInput,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { autosizeMobileCommandTextarea } from "./mobileCommandTextarea";
 import {
@@ -168,6 +168,19 @@ function createGhosttyTerminalRenderer(fontSizePx: number, cursorBlink: boolean)
   return new GhosttyRenderer(fontSizePx, cursorBlink);
 }
 
+type QueuedCommand = {
+  socket: WebSocket;
+  text: string;
+  submit: boolean;
+  bodySent: boolean;
+  onInterrupt: ((bodySent: boolean, checkTerminal: boolean) => void) | null;
+};
+
+/** Earlier text can still be sitting at the prompt when a later draft is recovered. */
+function hasPendingEnter(queue: readonly (string | QueuedCommand)[]) {
+  return queue.some((item) => typeof item !== "string" && item.bodySent);
+}
+
 export function TerminalView({
   bridgeId,
   pane,
@@ -212,7 +225,8 @@ export function TerminalView({
   const terminalInputBlockedRef = useRef(false);
   const uploadInputId = useId();
   const sendResizeRef = useRef<(size: TerminalSize) => void>(() => {});
-  const inputQueueRef = useRef<string[]>([]);
+  const commandDrafts = useContext(CommandDraftContext);
+  const inputQueueRef = useRef<(string | QueuedCommand)[]>([]);
   const inputFlushTimerRef = useRef<number | null>(null);
   const batchedInputRef = useRef(emptyTerminalInputBatch());
   const batchedInputFlushTimerRef = useRef<number | null>(null);
@@ -401,35 +415,62 @@ export function TerminalView({
     }
   }, []);
 
-  const clearQueuedTerminalInput = useCallback(() => {
-    inputQueueRef.current = [];
+  /** Upload paths can wait for a reconnect. Commands belong to one socket. */
+  const interruptCommands = useCallback(() => {
+    const checkTerminal = hasPendingEnter(inputQueueRef.current);
+    inputQueueRef.current = inputQueueRef.current.filter((item) => {
+      if (typeof item === "string") return true;
+      item.onInterrupt?.(item.bodySent, checkTerminal);
+      return false;
+    });
     if (inputFlushTimerRef.current !== null) {
       window.clearTimeout(inputFlushTimerRef.current);
       inputFlushTimerRef.current = null;
     }
   }, []);
 
+  const clearQueuedTerminalInput = useCallback(() => {
+    interruptCommands();
+    inputQueueRef.current = [];
+  }, [interruptCommands]);
+
+  /** Preserve the gap between frames even when another command arrives. */
   const flushQueuedTerminalInput = useCallback(() => {
-    if (inputFlushTimerRef.current !== null) {
-      window.clearTimeout(inputFlushTimerRef.current);
-      inputFlushTimerRef.current = null;
-    }
+    if (inputFlushTimerRef.current !== null) return true;
     const flush = () => {
       inputFlushTimerRef.current = null;
       const socket = socketRef.current;
-      if (socket?.readyState !== WebSocket.OPEN) {
-        return;
+      const next = inputQueueRef.current[0];
+      if (next === undefined) return true;
+      if (socket?.readyState !== WebSocket.OPEN || (typeof next !== "string" && next.socket !== socket)) {
+        interruptCommands();
+        return typeof next === "string";
       }
-      const next = inputQueueRef.current.shift();
-      if (next !== undefined) {
-        sendTerminalInputFrame(socket, next);
+      try {
+        if (typeof next === "string") {
+          // Consume the path before sending so a failed insert is never replayed.
+          inputQueueRef.current.shift();
+          sendTerminalInputFrame(socket, next);
+        } else {
+          const sendBody = next.text.length > 0 && !next.bodySent;
+          sendTerminalInputFrame(socket, sendBody ? next.text : "\r");
+          if (sendBody && next.submit) next.bodySent = true;
+          else inputQueueRef.current.shift();
+        }
+      } catch {
+        interruptCommands();
+        if (typeof next === "string") showUploadStatus("Uploaded, but could not insert the file path", 4500);
+        // Other uploads can still proceed independently.
+        if (inputQueueRef.current.length) inputFlushTimerRef.current = window.setTimeout(flush, 35);
+        return false;
       }
       if (inputQueueRef.current.length > 0) {
         inputFlushTimerRef.current = window.setTimeout(flush, 35);
       }
+      return true;
     };
-    flush();
-  }, [sendTerminalInputFrame]);
+    return flush();
+  }, [interruptCommands, sendTerminalInputFrame, showUploadStatus]);
 
   const flushBatchedTerminalInput = useCallback(() => {
     clearBatchedInputTimer();
@@ -748,6 +789,7 @@ export function TerminalView({
 
     const closeActiveSocket = () => {
       const current = socket;
+      interruptCommands();
       socket = null;
       if (socketRef.current === current) {
         socketRef.current = null;
@@ -874,6 +916,7 @@ export function TerminalView({
           return;
         }
         clearConnectTimer();
+        interruptCommands();
         if (socketRef.current === nextSocket) {
           socketRef.current = null;
         }
@@ -1105,6 +1148,7 @@ export function TerminalView({
     clearQueuedTerminalInput,
     flushBatchedTerminalInput,
     flushQueuedTerminalInput,
+    interruptCommands,
     pane?.terminal_id,
     rendererReady,
     terminalOutputCoalesceMs,
@@ -1382,8 +1426,20 @@ export function TerminalView({
       return false;
     }
     inputQueueRef.current.push(...filteredParts);
-    flushQueuedTerminalInput();
-    return true;
+    return flushQueuedTerminalInput();
+  };
+
+  /** Bind the entire command to the socket active at submission. */
+  const enqueueCommand = (text: string, submit: boolean) => {
+    const socket = socketRef.current;
+    if (!pane || !commandDrafts) return false;
+    const onInterrupt = text ? commandDrafts.remember(bridgeId, pane.pane_id, text) : null;
+    if (terminalInputBlockedRef.current || socket?.readyState !== WebSocket.OPEN) {
+      onInterrupt?.(false, hasPendingEnter(inputQueueRef.current));
+      return false;
+    }
+    inputQueueRef.current.push({ socket, text, submit, bodySent: false, onInterrupt });
+    return flushQueuedTerminalInput();
   };
 
   const showCommandControls = mobileControls || desktopCommandComposer;
@@ -1463,8 +1519,8 @@ export function TerminalView({
           onInput={sendTerminalInputData}
           onTerminalFocus={() => rendererRef.current?.focusTextInput()}
           onUpload={openFilePicker}
-          onStageCommand={(command) => enqueueTerminalInput([command])}
-          onSubmitCommand={(command) => enqueueTerminalInput([command, "\r"])}
+          onStageCommand={(command) => enqueueCommand(command, false)}
+          onSubmitCommand={(command) => enqueueCommand(command, true)}
         />
       ) : null}
       {mobileSelectionAction ? (
@@ -1584,11 +1640,11 @@ export function TerminalCommandControls({
   onInput: (data: string) => void;
   onTerminalFocus: () => void;
   onUpload: () => void;
-  onStageCommand: (command: string) => void;
-  onSubmitCommand: (command: string) => void;
+  onStageCommand: (command: string) => boolean;
+  onSubmitCommand: (command: string) => boolean;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const [value, setValue] = useCommandDraft(bridgeId, paneId);
+  const [value, setValue, recovery] = useCommandDraft(bridgeId, paneId);
   // Keep this deadline outside the keyed field so it survives input replacement.
   const compositionGuardUntilRef = useRef(0);
   const acceptedValueRef = useRef(value);
@@ -1633,18 +1689,13 @@ export function TerminalCommandControls({
     setFieldKey((key) => key + 1);
   };
   const submit = () => {
+    if (!onSubmitCommand(value)) return;
     focusAfterSubmitRef.current = !mobileControls || mobileFocusAfterSubmit;
-    const command = value;
     clearCommandInput();
-    onSubmitCommand(command);
   };
   const stage = () => {
-    if (value.length === 0) {
-      return;
-    }
-    const command = value;
+    if (!value || !onStageCommand(value)) return;
     clearCommandInput();
-    onStageCommand(command);
     if (!mobileControls) {
       onTerminalFocus();
     }
@@ -1970,6 +2021,13 @@ export function TerminalCommandControls({
         </div>
       ) : null}
 
+      {recovery && recovery.status !== "available" ? (
+        <small role="status">
+          {recovery.status === "not-sent"
+            ? "Not sent. Draft kept."
+            : "Delivery uncertain. Check the terminal before resending."}
+        </small>
+      ) : null}
       <form
         className="term-input-row"
         data-expanding={expandingInput ? "true" : "false"}
@@ -2013,6 +2071,22 @@ export function TerminalCommandControls({
             onChange={onCommandChange}
           />
         )}
+        {recovery ? (
+          <button
+            type="button"
+            className="term-key"
+            aria-label="Restore last input"
+            title="Restore last input"
+            disabled={!!value}
+            onClick={() => {
+              if (acceptedValueRef.current) return;
+              setValue(recovery.text);
+              commandInputRef.current?.focus();
+            }}
+          >
+            Restore
+          </button>
+        ) : null}
         {!mobileControls ? stageCommandButton : null}
         <button
           className="term-send"

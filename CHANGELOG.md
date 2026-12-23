@@ -10,6 +10,9 @@
 
 ### Fixed
 
+- Keep interrupted terminal commands recoverable per pane and prevent reconnects from sending
+  leftover command text or Enter. Use Restore to bring the last input back into an empty composer.
+
 ### Removed
 
 ## [0.6.2] - 2026-10-07

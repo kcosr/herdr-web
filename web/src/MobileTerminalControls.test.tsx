@@ -321,6 +321,26 @@ describe("TerminalCommandControls", () => {
     });
   }
 
+  it("isolates recovery by bridge and pane and guards restored text against late IME edits", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(1000);
+    const { container, drafts, renderPane, onSubmitCommand } = await renderControls(true);
+    const restore = () => container.querySelector<HTMLButtonElement>('[aria-label="Restore last input"]');
+    await act(async () => { drafts.remember("bridge-a", "pane-a", "测试输入"); });
+    await renderPane("bridge-a", "pane-b");
+    expect(restore()).toBeNull();
+    await renderPane("bridge-b", "pane-a");
+    expect(restore()).toBeNull();
+    await renderPane();
+    await submitForm(container);
+    await clickButton(container, "Restore last input");
+    await setCommandInput(commandField(container), "晚到的候选词", "insertFromComposition");
+    await keyDown(commandField(container), { key: "Enter", isComposing: true });
+    expect(commandField(container).value).toBe("测试输入");
+    expect(onSubmitCommand).toHaveBeenCalledExactlyOnceWith("");
+    await act(async () => drafts.retainPanes("bridge-a", []));
+    expect(restore()).toBeNull();
+  });
+
   it("removes closed-pane drafts after a confirmed snapshot, preserving other panes and bridges", async () => {
     const { container, drafts, renderPane } = await renderControls(true);
     await setCommandValue(commandField(container), "closed pane");
@@ -668,8 +688,8 @@ async function renderControls(
   const root = createRoot(container);
   roots.push(root);
   const commandInputRef = createRef<HTMLInputElement | HTMLTextAreaElement>();
-  const onSubmitCommand = vi.fn();
-  const onStageCommand = vi.fn();
+  const onSubmitCommand = vi.fn().mockReturnValue(true);
+  const onStageCommand = vi.fn().mockReturnValue(true);
   const onTerminalFocus = vi.fn();
   const onInput = vi.fn();
   const onUpload = vi.fn();

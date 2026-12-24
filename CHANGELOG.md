@@ -6,6 +6,10 @@
 
 ### Added
 
+- Add Restore to recover the last terminal input per pane. Interrupted submissions keep unsent text
+  available and no longer replay pending commands or Enter on reconnect.
+  [PR #99](https://github.com/kcosr/herdr-web/pull/99).
+
 ### Changed
 
 ### Fixed

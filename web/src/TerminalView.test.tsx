@@ -263,6 +263,192 @@ describe("TerminalView mobile refitting", () => {
   });
 });
 
+describe("TerminalView command delivery", () => {
+  const field = () => document.querySelector<HTMLInputElement>(".term-native-input")!;
+  const inputs = (socket: FakeWebSocket) => socket.sent.map((frame) => JSON.parse(frame))
+    .filter((frame) => frame.type === "input").map((frame) => frame.data);
+  const click = async (label: string) => {
+    await act(async () => document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+  };
+  const type = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), value);
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const attach = async () => {
+    await act(async () => terminalRenderers.at(-1)!.completeMount());
+    const socket = FakeWebSocket.instances.at(-1)!;
+    await act(async () => socket.open());
+    return socket;
+  };
+  const start = async () => {
+    const drafts = createCommandDraftStore();
+    const root = await renderTerminalView(testPane("terminal-1"), drafts);
+    const socket = await attach();
+    await type("first prompt");
+    return { drafts, root, socket };
+  };
+
+  it("sends text once, waits 35 ms for Enter, and keeps empty Send and Stage distinct", async () => {
+    const { socket } = await start();
+    await click("Send command");
+    expect(field().value).toBe("");
+    await act(async () => { vi.advanceTimersByTime(34); });
+    expect(inputs(socket)).toEqual(["first prompt"]);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(inputs(socket)).toEqual(["first prompt", "\r"]);
+    await click("Send enter");
+    await click("Restore last input");
+    expect(field().value).toBe("first prompt");
+    await type("staged");
+    await click("Stage command in terminal");
+    await act(async () => { vi.advanceTimersByTime(100); });
+    expect(inputs(socket)).toEqual(["first prompt", "\r", "\r", "staged"]);
+    await click("Restore last input");
+    expect(field().value).toBe("staged");
+    expect(inputs(socket)).toHaveLength(4);
+  });
+
+  it.each(["Send command", "Stage command in terminal"])("keeps the draft if the socket closes at %s", async (label) => {
+    const { root, drafts, socket } = await start();
+    socket.readyState = FakeWebSocket.CLOSING;
+    await click(label);
+    expect(field().value).toBe("first prompt");
+    expect(document.body.textContent).toContain("Not sent. Draft kept.");
+    await renderPane(root, { ...testPane("terminal-2"), pane_id: "pane-2" }, drafts);
+    expect(field().value).toBe("");
+    await renderPane(root, testPane("terminal-1"), drafts);
+    const next = await attach();
+    expect(field().value).toBe("first prompt");
+    expect(inputs(socket)).toEqual([]);
+    expect(inputs(next)).toEqual([]);
+  });
+
+  it("never replays a pending Enter on foreground reconnect or overwrites a new draft", async () => {
+    const { socket } = await start();
+    await click("Send command");
+    await type("next draft");
+    await act(async () => {
+      socket.close();
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const next = FakeWebSocket.instances.at(-1)!;
+    expect(next).not.toBe(socket);
+    await act(async () => next.open());
+    await act(async () => { vi.advanceTimersByTime(100); });
+    expect(inputs(socket)).toEqual(["first prompt"]);
+    expect(inputs(next)).toEqual([]);
+    expect(document.body.textContent).toContain("Delivery uncertain. Check the terminal before resending.");
+    await click("Restore last input");
+    expect(field().value).toBe("next draft");
+    await type("");
+    await click("Restore last input");
+    expect(field().value).toBe("first prompt");
+    expect(inputs(next)).toEqual([]);
+  });
+
+  it.each([true, false])("recovers only queued text after resume (prior Enter pending: %s)", async (pendingEnter) => {
+    const { socket } = await start();
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    await click("Send command");
+    await type("second prompt");
+    await click("Send command");
+    if (!pendingEnter) await act(async () => { vi.advanceTimersByTime(35); });
+    await act(async () => {
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      socket.readyState = FakeWebSocket.CLOSING;
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const next = FakeWebSocket.instances.at(-1)!;
+    expect(next).not.toBe(socket);
+    await act(async () => next.open());
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(inputs(socket)).toEqual(pendingEnter ? ["first prompt"] : ["first prompt", "\r"]);
+    expect(inputs(next)).toEqual([]);
+    if (pendingEnter) {
+      expect(document.body.textContent).toContain("Delivery uncertain. Check the terminal before resending.");
+      expect(document.body.textContent).not.toContain("Not sent.");
+    } else {
+      expect(document.body.textContent).toContain("Not sent. Draft kept.");
+      expect(document.body.textContent).not.toContain("Delivery uncertain.");
+    }
+    expect(field().value).toBe("second prompt");
+    await type("");
+    await click("Restore last input");
+    expect(field().value).toBe("second prompt");
+    expect(inputs(next)).toEqual([]);
+  });
+
+  it("cancels queued commands when sending an upload path throws, without retrying the path", async () => {
+    const { socket } = await start();
+    await click("Send command");
+    const path = "/uploads/test.txt";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ file: { name: "test.txt", path, size: 1 } }),
+    }));
+    const picker = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(picker, "files", { value: [new File(["x"], "test.txt")] });
+    await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
+    await type("queued");
+    await click("Send command");
+    const send = socket.send.bind(socket);
+    let attempts = 0;
+    vi.spyOn(socket, "send").mockImplementation((frame) => {
+      if (JSON.parse(frame).data === path && ++attempts === 1) throw new Error("send failed");
+      send(frame);
+    });
+    await act(async () => { vi.advanceTimersByTime(150); });
+    expect(field().value).toBe("queued");
+    expect(document.body.textContent).toContain("Not sent. Draft kept.");
+    await type("fresh");
+    await click("Send command");
+    await act(async () => { vi.advanceTimersByTime(150); });
+    expect(attempts).toBe(1);
+    expect(inputs(socket)).toEqual(["first prompt", "\r", "fresh", "\r"]);
+  });
+
+  it("keeps a partial submission with its original pane on a switch before Enter", async () => {
+    const { socket, drafts, root } = await start();
+    await click("Send command");
+    await renderPane(root, { ...testPane("terminal-2"), pane_id: "pane-2" }, drafts);
+    const other = await attach();
+    expect(document.body.textContent).not.toContain("Delivery uncertain.");
+    expect(document.querySelector('[aria-label="Restore last input"]')).toBeNull();
+    await renderPane(root, testPane("terminal-1"), drafts);
+    const next = await attach();
+    await act(async () => { vi.advanceTimersByTime(100); });
+    expect(document.body.textContent).toContain("Delivery uncertain.");
+    await click("Restore last input");
+    expect(field().value).toBe("first prompt");
+    expect(inputs(socket)).toEqual(["first prompt"]);
+    expect(inputs(other)).toEqual([]);
+    expect(inputs(next)).toEqual([]);
+  });
+
+  it.each(["body", "Enter"])("recovers after a throwing %s send without retrying", async (part) => {
+    const { socket } = await start();
+    const send = socket.send.bind(socket);
+    vi.spyOn(socket, "send").mockImplementation((frame) => {
+      if (JSON.parse(frame).data === (part === "body" ? "first prompt" : "\r")) throw new Error("closed");
+      send(frame);
+    });
+    await click("Send command");
+    await act(async () => { vi.advanceTimersByTime(200); });
+    if (part === "body") {
+      expect(document.body.textContent).toContain("Not sent. Draft kept.");
+    } else {
+      expect(document.body.textContent).toContain("Delivery uncertain.");
+      await click("Restore last input");
+    }
+    expect(field().value).toBe("first prompt");
+    expect(inputs(socket)).toEqual(part === "body" ? [] : ["first prompt"]);
+  });
+});
+
 async function renderTerminalView(
   pane: PaneInfo,
   drafts: ReturnType<typeof createCommandDraftStore>,

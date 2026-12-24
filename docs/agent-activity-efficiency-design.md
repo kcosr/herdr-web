@@ -20,12 +20,17 @@ ownership in the Herdr Web bridge and preserves full snapshots as the recovery p
 ## Bridge-Owned Activity Subscriptions
 
 The bridge starts one shared activity watcher per bridge process. Browser count does not multiply
-Herdr activity subscriptions.
+Herdr activity subscriptions. The watcher is demand-driven: it stays idle until at least one browser
+holds `/ws/activity`, and releases the upstream subscription after the last activity receiver
+disconnects.
 
 The activity watcher:
 
-- reads the current pane set with `pane.list`
-- subscribes to Herdr `pane.agent_status_changed` events for each current pane
+- waits while no browser holds `/ws/activity`, so an idle bridge does not keep an upstream
+  activity subscription open
+- reads the current pane set with `pane.list` and selects only agent-bearing panes (plain shell
+  panes whose agent fields and status are empty/unknown are excluded)
+- subscribes to Herdr `pane.agent_status_changed` events for each selected agent pane
 - waits for the subscription acknowledgement, then reads and validates a fresh pane baseline
 - broadcasts `resync_required` after establishing that baseline
 - converts Herdr subscription events into compact web-facing activity messages
@@ -223,6 +228,9 @@ The watcher avoids unnecessary churn:
 
 - empty pane sets do not create empty Herdr subscription requests; the watcher waits for a local
   structural signal instead
+- plain shell panes are not subscribed; `pane.agent_detected` is a structural event, so a pane that
+  starts an agent triggers a membership refresh and joins the activity subscription without a
+  bridge restart
 - focus-only or other structural events that do not change the sorted pane ID set keep the existing
   activity subscription open
 - changed pane sets close and reopen the Herdr activity subscription after a short debounce

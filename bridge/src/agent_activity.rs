@@ -251,7 +251,7 @@ fn pane_key(pane: &PaneInfo) -> PaneKey {
     }
 }
 
-fn is_agent_like(pane: &PaneInfo) -> bool {
+pub(crate) fn is_agent_like(pane: &PaneInfo) -> bool {
     pane.agent.is_some()
         || pane.display_agent.is_some()
         || pane.title.is_some()

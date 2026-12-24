@@ -10,6 +10,7 @@ import {
   MAX_MOBILE_CONTROLS_SCALE_PERCENT,
   MIN_MOBILE_CONTROLS_SCALE_PERCENT,
   parseContentInsetBottomPx,
+  parseContentInsetTopMode,
   parseContentInsetTopPx,
   parseMobileControlsScalePercent,
   parseAgentFeaturesInTabs,
@@ -17,6 +18,17 @@ import {
 } from "./displayPrefs";
 
 describe("display preferences", () => {
+  it("keeps existing nonzero padding and treats the old zero default as Auto", () => {
+    expect(parseContentInsetTopMode(undefined, 0)).toBe("auto");
+    expect(parseContentInsetTopMode(undefined, 12)).toBe("custom");
+    expect(parseContentInsetTopMode("invalid", 0)).toBe("auto");
+  });
+
+  it("preserves explicit zero and an inactive custom value", () => {
+    expect(parseContentInsetTopMode("custom", 0)).toBe("custom");
+    expect(parseContentInsetTopMode("auto", 42)).toBe("auto");
+  });
+
   it("parses and clamps content inset values", () => {
     expect(parseContentInsetTopPx(16)).toBe(16);
     expect(parseContentInsetTopPx(16.7)).toBe(17);

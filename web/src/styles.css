@@ -67,7 +67,7 @@
   --sidebar-w: 320px;
   --notes-w: 560px;
   --notes-list-w: 240px;
-  --configured-inset-top: 0px;
+  --content-inset-top: 0px;
   --content-inset-bottom: 0px;
   --mobile-controls-scale: 1;
 
@@ -133,7 +133,6 @@ button {
 /* ----------------------------------------------------------------- shell */
 
 .app {
-  --content-inset-top: var(--configured-inset-top);
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr) 0;
   width: 100%;
@@ -146,7 +145,8 @@ button {
 
 @media (display-mode: standalone) {
   .app {
-    --content-inset-top: max(var(--configured-inset-top), env(safe-area-inset-top, 0px));
+    /* Custom padding overrides this inline, including an explicit 0px. */
+    --content-inset-top: env(safe-area-inset-top, 0px);
   }
 }
 
@@ -2927,6 +2927,15 @@ button {
   font-size: 12.5px;
 }
 
+.settings-top-padding {
+  grid-template-columns: minmax(0, 1fr) 148px auto;
+}
+
+.settings-top-padding output {
+  text-align: right;
+  font-family: var(--mono);
+}
+
 .segmented-control {
   display: inline-flex;
   width: 100%;
@@ -2966,7 +2975,7 @@ button {
 
 .settings-slider-control {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   width: min(340px, 100%);

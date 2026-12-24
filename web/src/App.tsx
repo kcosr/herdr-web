@@ -79,11 +79,13 @@ import {
   DEFAULT_AGENT_FEATURES_IN_TABS,
   DEFAULT_MULTI_HOST_SPACE_SELECTION,
   parseContentInsetBottomPx,
+  parseContentInsetTopMode,
   parseContentInsetTopPx,
   parseMobileControlsScalePercent,
   parseAgentFeaturesInTabs,
   parseMultiHostSpaceSelection,
 } from "./displayPrefs";
+import type { ContentInsetTopMode } from "./displayPrefs";
 import { LaunchDialog } from "./LaunchDialog";
 import { resolveLaunchSpec } from "./launch";
 import type { LaunchTarget } from "./launch";
@@ -434,6 +436,7 @@ type DisplayPrefs = {
   terminalInputTransport: TerminalInputTransport;
   terminalInputBatchDelayMs: number;
   terminalOutputCoalesceMs: number;
+  contentInsetTopMode: ContentInsetTopMode;
   contentInsetTopPx: number;
   contentInsetBottomPx: number;
   mobileControlsScalePercent: number;
@@ -503,6 +506,7 @@ function readDisplayPrefs(): DisplayPrefs {
     terminalInputTransport: DEFAULT_TERMINAL_INPUT_TRANSPORT,
     terminalInputBatchDelayMs: DEFAULT_TERMINAL_INPUT_BATCH_DELAY_MS,
     terminalOutputCoalesceMs: DEFAULT_TERMINAL_OUTPUT_COALESCE_MS,
+    contentInsetTopMode: "auto",
     contentInsetTopPx: DEFAULT_CONTENT_INSET_TOP_PX,
     contentInsetBottomPx: DEFAULT_CONTENT_INSET_BOTTOM_PX,
     mobileControlsScalePercent: DEFAULT_MOBILE_CONTROLS_SCALE_PERCENT,
@@ -626,6 +630,7 @@ function parseDisplayPrefsValue(
     typeof parsed.notesPanelWidth === "number"
       ? clampNotesPanelWidth(parsed.notesPanelWidth, sidebarWidth, sidebarOpen)
       : fallback.notesPanelWidth;
+  const contentInsetTopPx = parseContentInsetTopPx(parsed.contentInsetTopPx);
   return {
     hostScope:
       parsed.hostScope === "selected" || parsed.hostScope === "all"
@@ -721,7 +726,8 @@ function parseDisplayPrefsValue(
     terminalOutputCoalesceMs: parseTerminalOutputCoalesceMs(
       parsed.terminalOutputCoalesceMs,
     ),
-    contentInsetTopPx: parseContentInsetTopPx(parsed.contentInsetTopPx),
+    contentInsetTopMode: parseContentInsetTopMode(parsed.contentInsetTopMode, contentInsetTopPx),
+    contentInsetTopPx,
     contentInsetBottomPx: parseContentInsetBottomPx(parsed.contentInsetBottomPx),
     mobileControlsScalePercent: parseMobileControlsScalePercent(
       parsed.mobileControlsScalePercent,
@@ -1127,6 +1133,7 @@ function AppContent({ commandDrafts }: { commandDrafts: ReturnType<typeof create
   const [terminalOutputCoalesceMs, setTerminalOutputCoalesceMs] = useState(
     initialPrefs.terminalOutputCoalesceMs,
   );
+  const [contentInsetTopMode, setContentInsetTopMode] = useState(initialPrefs.contentInsetTopMode);
   const [contentInsetTopPx, setContentInsetTopPx] = useState(initialPrefs.contentInsetTopPx);
   const [contentInsetBottomPx, setContentInsetBottomPx] = useState(
     initialPrefs.contentInsetBottomPx,
@@ -1256,6 +1263,7 @@ function AppContent({ commandDrafts }: { commandDrafts: ReturnType<typeof create
       setTerminalInputTransport(prefs.terminalInputTransport);
       setTerminalInputBatchDelayMs(prefs.terminalInputBatchDelayMs);
       setTerminalOutputCoalesceMs(prefs.terminalOutputCoalesceMs);
+      setContentInsetTopMode(prefs.contentInsetTopMode);
       setContentInsetTopPx(prefs.contentInsetTopPx);
       setContentInsetBottomPx(prefs.contentInsetBottomPx);
       setMobileControlsScalePercent(prefs.mobileControlsScalePercent);
@@ -1812,6 +1820,7 @@ function AppContent({ commandDrafts }: { commandDrafts: ReturnType<typeof create
       terminalInputTransport,
       terminalInputBatchDelayMs,
       terminalOutputCoalesceMs,
+      contentInsetTopMode,
       contentInsetTopPx,
       contentInsetBottomPx,
       mobileControlsScalePercent,
@@ -1853,6 +1862,7 @@ function AppContent({ commandDrafts }: { commandDrafts: ReturnType<typeof create
     terminalInputTransport,
     terminalInputBatchDelayMs,
     terminalOutputCoalesceMs,
+    contentInsetTopMode,
     contentInsetTopPx,
     contentInsetBottomPx,
     mobileControlsScalePercent,
@@ -3783,7 +3793,7 @@ function AppContent({ commandDrafts }: { commandDrafts: ReturnType<typeof create
     "--sidebar-w": `${sidebarWidth}px`,
     "--notes-w": `${notesPanelWidth}px`,
     "--notes-list-w": `${notesListPaneWidth}px`,
-    "--configured-inset-top": `${contentInsetTopPx}px`,
+    "--content-inset-top": contentInsetTopMode === "custom" ? `${contentInsetTopPx}px` : undefined,
     "--content-inset-bottom": `${contentInsetBottomPx}px`,
     "--mobile-controls-scale": String(mobileControlsScalePercent / 100),
   } as CSSProperties &
@@ -3791,10 +3801,10 @@ function AppContent({ commandDrafts }: { commandDrafts: ReturnType<typeof create
       | "--sidebar-w"
       | "--notes-w"
       | "--notes-list-w"
-      | "--configured-inset-top"
+      | "--content-inset-top"
       | "--content-inset-bottom"
       | "--mobile-controls-scale",
-      string
+      string | undefined
     >;
 
   return (
@@ -4453,6 +4463,8 @@ function AppContent({ commandDrafts }: { commandDrafts: ReturnType<typeof create
           onTerminalInputBatchDelayMs={setTerminalInputBatchDelayMs}
           terminalOutputCoalesceMs={terminalOutputCoalesceMs}
           onTerminalOutputCoalesceMs={setTerminalOutputCoalesceMs}
+          contentInsetTopMode={contentInsetTopMode}
+          onContentInsetTopMode={setContentInsetTopMode}
           contentInsetTopPx={contentInsetTopPx}
           onContentInsetTopPx={setContentInsetTopPx}
           contentInsetBottomPx={contentInsetBottomPx}

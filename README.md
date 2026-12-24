@@ -190,6 +190,12 @@ Settings are grouped by area:
   transport, and input/output batching delays.
 - Mobile: touch-specific terminal behavior when running on a coarse pointer device.
 
+Under Settings → Display, **Top padding** defaults to **Auto**. It follows the device's top safe
+area when the app runs in standalone mode and uses 0 px in a browser tab. **Custom** uses the
+exact value you set (0–96 px), even below the safe area. Switching or resetting to Auto keeps
+your last custom value. Existing nonzero settings remain Custom and the old 0 px default becomes
+Auto. Choose Custom and enter 0 to remove top padding.
+
 When viewing all of multiple hosts, use the Spaces list `…` menu to group spaces by host or keep a
 flat list with host context in each row. The menu stays hidden in single-host scope.
 

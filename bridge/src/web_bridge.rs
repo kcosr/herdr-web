@@ -45,7 +45,7 @@ use herdr_compat::protocol::{
     MAX_FRAME_SIZE, MAX_GRAPHICS_FRAME_SIZE, PROTOCOL_VERSION,
 };
 
-use crate::agent_activity::{AgentActivityListResponse, AgentActivityManager};
+use crate::agent_activity::{is_agent_like, AgentActivityListResponse, AgentActivityManager};
 use crate::agent_pins::{AgentPinsError, AgentPinsListResponse, AgentPinsManager};
 use crate::launcher_presets::{
     layout_leaf_for_preset, split_layout_with_command_preset, CustomCommandPreset,
@@ -88,6 +88,7 @@ const ACTIVITY_WATCHER_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 const ACTIVITY_WATCHER_MAX_BACKOFF: Duration = Duration::from_secs(30);
 const ACTIVITY_RESUBSCRIBE_DEBOUNCE: Duration = Duration::from_millis(100);
 const ACTIVITY_READ_TIMEOUT: Duration = Duration::from_millis(250);
+const ACTIVITY_WATCHER_IDLE_POLL: Duration = Duration::from_millis(250);
 const MANAGED_AGENT_SHELL_SETTLE_DELAY: Duration = Duration::from_millis(100);
 const MANAGED_AGENT_SHELL_RETRY_INITIAL_DELAY: Duration = Duration::from_millis(300);
 const MANAGED_AGENT_SHELL_READY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -4228,6 +4229,10 @@ fn agent_activity_structural_watcher_loop(state: BridgeState, resubscribe_tx: mp
 fn agent_activity_watcher_loop(state: BridgeState, resubscribe_rx: mpsc::Receiver<()>) {
     let mut backoff = ACTIVITY_WATCHER_INITIAL_BACKOFF;
     loop {
+        if state.activity_tx.receiver_count() == 0 {
+            thread::sleep(ACTIVITY_WATCHER_IDLE_POLL);
+            continue;
+        }
         match run_agent_activity_subscription(&state, &resubscribe_rx, &mut backoff) {
             Ok(()) => {
                 backoff = ACTIVITY_WATCHER_INITIAL_BACKOFF;
@@ -4283,6 +4288,9 @@ fn run_agent_activity_subscription(
     resubscribe_rx: &mpsc::Receiver<()>,
     backoff: &mut Duration,
 ) -> Result<(), BridgeError> {
+    if state.activity_tx.receiver_count() == 0 {
+        return Ok(());
+    }
     drain_resubscribe_signals(resubscribe_rx);
     // Discover targets first; this is not the authoritative activity baseline.
     let panes = current_panes(&state.api)?;
@@ -4301,6 +4309,9 @@ fn run_agent_activity_subscription(
     });
 
     loop {
+        if state.activity_tx.receiver_count() == 0 {
+            return Ok(());
+        }
         if drain_resubscribe_signals(resubscribe_rx) {
             let next_panes = current_panes(&state.api)?;
             observe_agent_activity_snapshot(state, &next_panes);
@@ -4373,6 +4384,7 @@ fn open_activity_subscription(
 fn sorted_pane_ids(panes: &[PaneInfo]) -> Vec<String> {
     let mut pane_ids = panes
         .iter()
+        .filter(|pane| is_agent_like(pane))
         .map(|pane| pane.pane_id.clone())
         .collect::<Vec<_>>();
     pane_ids.sort();
@@ -5728,6 +5740,21 @@ mod tests {
             &[test_pane("pane-1"), test_pane("pane-3")]
         ));
         assert!(activity_resubscribe_needed(&current, &[]));
+    }
+
+    #[test]
+    fn activity_subscription_scope_skips_plain_shell_panes() {
+        let mut shell = test_pane("pane-shell");
+        shell.agent_status = AgentStatus::Unknown;
+        let mut agent = test_pane("pane-agent");
+        agent.agent = Some("codex".to_string());
+        agent.agent_status = AgentStatus::Working;
+
+        assert_eq!(
+            sorted_pane_ids(&[shell.clone(), agent.clone()]),
+            vec!["pane-agent"]
+        );
+        assert_eq!(sorted_pane_ids(&[shell]), Vec::<String>::new());
     }
 
     #[cfg(unix)]

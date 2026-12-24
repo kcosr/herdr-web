@@ -349,3 +349,81 @@ async fn idle_browser_disconnect_releases_upstream_subscription() {
         server.abort();
     }
 }
+
+#[test]
+fn activity_watcher_skips_upstream_work_without_activity_clients() {
+    let daemon = FakeDaemon::new();
+    let mut state = test_state(daemon.path.clone());
+    state.api = ApiClient::for_socket_path(state.api.socket_path().with_extension("absent"));
+    let (_signal_tx, signal_rx) = mpsc::channel();
+    let mut backoff = ACTIVITY_WATCHER_MAX_BACKOFF;
+
+    run_agent_activity_subscription(&state, &signal_rx, &mut backoff)
+        .expect("idle watcher must not contact Herdr");
+    assert_eq!(backoff, ACTIVITY_WATCHER_MAX_BACKOFF);
+}
+
+#[test]
+fn activity_subscription_releases_upstream_when_last_browser_disconnects() {
+    let daemon = FakeDaemon::new();
+    let state = test_state(daemon.path.clone());
+    let mut activity_rx = state.activity_tx.subscribe();
+    let (_signal_tx, signal_rx) = mpsc::channel();
+    let daemon_thread = thread::spawn(move || {
+        let mut pane = super::tests::test_pane("pane-agent");
+        pane.agent = Some("codex".to_string());
+        pane.agent_status = AgentStatus::Working;
+        daemon.panes(vec![pane.clone()]);
+        let (mut socket, request) = daemon.accept("events.subscribe");
+        assert_eq!(
+            request["params"]["subscriptions"].as_array().unwrap().len(),
+            1
+        );
+        respond(
+            &mut socket,
+            &request,
+            serde_json::json!({"type": "subscription_started"}),
+        );
+        daemon.panes(vec![pane]);
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut byte = [0];
+        match socket.read(&mut byte) {
+            Ok(0) => {}
+            Ok(_) => panic!("unexpected data after subscription acknowledgement"),
+            Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                lost_events(&mut socket);
+            }
+            Err(err) => panic!("failed waiting for subscription close: {err}"),
+        }
+    });
+    let watcher_thread = thread::spawn(move || {
+        let mut backoff = ACTIVITY_WATCHER_MAX_BACKOFF;
+        run_agent_activity_subscription(&state, &signal_rx, &mut backoff)
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let message = loop {
+        match activity_rx.try_recv() {
+            Ok(message) => break message,
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+                if std::time::Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => {
+                panic!("activity subscription establishment must request a resync: {err:?}")
+            }
+        }
+    };
+    assert!(matches!(message, ActivityMessage::ResyncRequired { .. }));
+    drop(activity_rx);
+
+    let result = watcher_thread.join().unwrap();
+    daemon_thread.join().unwrap();
+    assert!(
+        result.is_ok(),
+        "activity subscription should close cleanly when idle: {result:?}"
+    );
+}

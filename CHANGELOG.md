@@ -10,6 +10,11 @@
 
 ### Fixed
 
+- Keep the Home Screen app below the status bar with automatic top padding. Choose Custom in
+  Settings → Display to set an exact value, including zero. Existing nonzero values stay in effect.
+  [PR #98](https://github.com/kcosr/herdr-web/pull/98), contributed by
+  [@ketchupz1999](https://github.com/ketchupz1999).
+
 ### Removed
 
 ## [0.6.2] - 2026-10-07

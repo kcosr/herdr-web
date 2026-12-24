@@ -11,6 +11,14 @@ export const MAX_CONTENT_INSET_BOTTOM_PX = 160;
 export const MIN_MOBILE_CONTROLS_SCALE_PERCENT = 80;
 export const MAX_MOBILE_CONTROLS_SCALE_PERCENT = 150;
 
+export type ContentInsetTopMode = "auto" | "custom";
+
+export function parseContentInsetTopMode(value: unknown, topPx: number): ContentInsetTopMode {
+  if (value === "auto" || value === "custom") return value;
+  // Before the mode was saved, zero was the default and nonzero values were user overrides.
+  return topPx === 0 ? "auto" : "custom";
+}
+
 export function parseContentInsetTopPx(value: unknown) {
   return parseClampedInteger(
     value,

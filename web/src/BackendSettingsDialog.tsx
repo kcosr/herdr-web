@@ -11,7 +11,7 @@ import {
   StickyNote,
   X,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import {
   duplicateBackend,
@@ -26,7 +26,6 @@ import {
 import type { BridgeBackendProfile } from "./bridge";
 import {
   DEFAULT_CONTENT_INSET_BOTTOM_PX,
-  DEFAULT_CONTENT_INSET_TOP_PX,
   DEFAULT_MOBILE_CONTROLS_SCALE_PERCENT,
   MAX_CONTENT_INSET_BOTTOM_PX,
   MAX_CONTENT_INSET_TOP_PX,
@@ -38,6 +37,7 @@ import {
   parseContentInsetTopPx,
   parseMobileControlsScalePercent,
 } from "./displayPrefs";
+import type { ContentInsetTopMode } from "./displayPrefs";
 import {
   DEFAULT_TERMINAL_FONT_SIZE_PX,
   MAX_TERMINAL_FONT_SIZE_PX,
@@ -88,6 +88,8 @@ type Props = {
   onTerminalInputBatchDelayMs: (delayMs: number) => void;
   terminalOutputCoalesceMs: number;
   onTerminalOutputCoalesceMs: (delayMs: number) => void;
+  contentInsetTopMode: ContentInsetTopMode;
+  onContentInsetTopMode: (mode: ContentInsetTopMode) => void;
   contentInsetTopPx: number;
   onContentInsetTopPx: (value: number) => void;
   contentInsetBottomPx: number;
@@ -154,6 +156,8 @@ export function BackendSettingsDialog({
   onTerminalInputBatchDelayMs,
   terminalOutputCoalesceMs,
   onTerminalOutputCoalesceMs,
+  contentInsetTopMode,
+  onContentInsetTopMode,
   contentInsetTopPx,
   onContentInsetTopPx,
   contentInsetBottomPx,
@@ -180,6 +184,7 @@ export function BackendSettingsDialog({
   const bridge = useBridge();
   const titleId = useId();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const autoTopPaddingRef = useRef<HTMLButtonElement>(null);
   useFocusReturn();
   const [form, setForm] = useState<FormState>(() => newBackendForm(bridge.store.backends));
   const [selectionMode, setSelectionMode] = useState<SelectionMode>(
@@ -658,17 +663,45 @@ export function BackendSettingsDialog({
                   </div>
                 </div>
                 <div className="settings-label">Display spacing</div>
-                <div className="settings-row">
+                <div className="settings-row settings-top-padding">
                   <span>Top padding</span>
-                  <NumberSettingControl
-                    ariaLabel="Top padding"
-                    value={contentInsetTopPx}
-                    min={MIN_CONTENT_INSET_TOP_PX}
-                    max={MAX_CONTENT_INSET_TOP_PX}
-                    unit="px"
-                    defaultValue={DEFAULT_CONTENT_INSET_TOP_PX}
-                    onChange={(value) => onContentInsetTopPx(parseContentInsetTopPx(value))}
-                  />
+                  <div className="segmented-control" role="group" aria-label="Top padding mode">
+                    {(["auto", "custom"] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        ref={mode === "auto" ? autoTopPaddingRef : undefined}
+                        type="button"
+                        data-on={contentInsetTopMode === mode}
+                        aria-pressed={contentInsetTopMode === mode}
+                        onClick={() => onContentInsetTopMode(mode)}
+                      >
+                        {mode === "auto" ? "Auto" : "Custom"}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="settings-value-control">
+                    {contentInsetTopMode === "auto" ? (
+                      <AutomaticTopPadding />
+                    ) : (
+                      <DraftNumberInput
+                        ariaLabel="Top padding"
+                        value={contentInsetTopPx}
+                        min={MIN_CONTENT_INSET_TOP_PX}
+                        max={MAX_CONTENT_INSET_TOP_PX}
+                        step={1}
+                        onCommit={(value) => onContentInsetTopPx(parseContentInsetTopPx(value))}
+                      />
+                    )}
+                    <span className="settings-unit">px</span>
+                    <ResetSettingButton
+                      disabled={contentInsetTopMode === "auto"}
+                      label="Reset top padding to Auto"
+                      onClick={() => {
+                        autoTopPaddingRef.current?.focus();
+                        onContentInsetTopMode("auto");
+                      }}
+                    />
+                  </div>
                 </div>
                 <div className="settings-row">
                   <span>Bottom padding</span>
@@ -1297,6 +1330,33 @@ function BackendColorControl({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function AutomaticTopPadding() {
+  // Measure the same CSS length used by the shell, including changes on rotation.
+  const probeRef = useRef<HTMLSpanElement>(null);
+  const [pixels, setPixels] = useState(0);
+  useLayoutEffect(() => {
+    const probe = probeRef.current;
+    if (!probe) return;
+    const measure = () => setPixels(probe.offsetWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(probe);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <output aria-label="Automatic top padding in pixels">
+      <span
+        ref={probeRef}
+        className="sr-only"
+        aria-hidden="true"
+        style={{ left: 0, width: "var(--content-inset-top)" }}
+      />
+      {pixels}
+    </output>
   );
 }
 

@@ -143,6 +143,13 @@ button {
   transition: grid-template-columns 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+@media (display-mode: standalone) {
+  .app {
+    /* Custom padding overrides this inline, including an explicit 0px. */
+    --content-inset-top: env(safe-area-inset-top, 0px);
+  }
+}
+
 .app[data-resizing-sidebar="true"],
 .app[data-resizing-notes="true"],
 .app[data-resizing-notes-list="true"] {
@@ -2920,6 +2927,15 @@ button {
   font-size: 12.5px;
 }
 
+.settings-top-padding {
+  grid-template-columns: minmax(0, 1fr) 148px auto;
+}
+
+.settings-top-padding output {
+  text-align: right;
+  font-family: var(--mono);
+}
+
 .segmented-control {
   display: inline-flex;
   width: 100%;
@@ -2959,7 +2975,7 @@ button {
 
 .settings-slider-control {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   width: min(340px, 100%);

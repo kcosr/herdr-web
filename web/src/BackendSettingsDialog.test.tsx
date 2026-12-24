@@ -5,6 +5,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackendSettingsDialog } from "./BackendSettingsDialog";
+import type { ContentInsetTopMode } from "./displayPrefs";
 
 const bridge = vi.hoisted(() => ({
   store: {
@@ -43,7 +44,63 @@ afterEach(async () => {
     }
   });
   document.body.innerHTML = "";
+  vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+describe("BackendSettingsDialog top padding", () => {
+  function PaddingSettings() {
+    const [mode, setMode] = useState<ContentInsetTopMode>("auto");
+    const [pixels, setPixels] = useState(16);
+    return (
+      <BackendSettingsDialog
+        {...settingsProps()}
+        contentInsetTopMode={mode}
+        onContentInsetTopMode={setMode}
+        contentInsetTopPx={pixels}
+        onContentInsetTopPx={setPixels}
+        contentInsetBottomPx={8}
+      />
+    );
+  }
+
+  it("only edits Custom, remembering explicit zero after returning to Auto", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(47);
+    const { container } = await render(<PaddingSettings />);
+    const display = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find((tab) => tab.textContent === "Display");
+    await act(async () => display!.click());
+    const [auto, custom] = container.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="Top padding mode"] button',
+    );
+    const reset = requiredElement<HTMLButtonElement>(container, '[aria-label="Reset top padding to Auto"]');
+    const input = () => requiredElement<HTMLInputElement>(container, 'input[aria-label="Top padding"]');
+    expect(auto.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector('input[aria-label="Top padding"]')).toBeNull();
+    expect(reset.disabled).toBe(true);
+
+    await act(async () => custom.click());
+    expect(input().value).toBe("16");
+    expect(custom.getAttribute("aria-pressed")).toBe("true");
+    const field = input();
+    await act(async () => {
+      field.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "0");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => field.blur());
+    await act(async () => {
+      reset.focus();
+      reset.click();
+    });
+    expect(document.activeElement).toBe(auto);
+    expect(auto.getAttribute("aria-pressed")).toBe("true");
+    const output = requiredElement<HTMLOutputElement>(container, 'output[aria-label="Automatic top padding in pixels"]');
+    expect(output.value).toBe("47");
+    await act(async () => custom.click());
+    expect(input().value).toBe("0");
+    expect(requiredElement<HTMLInputElement>(container, '[aria-label="Bottom padding"]').value).toBe("8");
+  });
 });
 
 describe("BackendSettingsDialog terminal accessibility", () => {
@@ -284,6 +341,8 @@ function settingsProps() {
     onTerminalInputBatchDelayMs: vi.fn(),
     terminalOutputCoalesceMs: 16,
     onTerminalOutputCoalesceMs: vi.fn(),
+    contentInsetTopMode: "auto" as const,
+    onContentInsetTopMode: vi.fn(),
     contentInsetTopPx: 0,
     onContentInsetTopPx: vi.fn(),
     contentInsetBottomPx: 0,
